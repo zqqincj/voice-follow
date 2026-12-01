@@ -31,7 +31,7 @@ button.primary{background:var(--accent);color:#082318;flex:1}button:disabled{opa
 </head>
 <body>
 <main class="app">
-<header><h1>声随提词</h1><span class="tag">测试版 0.9</span></header>
+<header><h1>声随提词</h1><span class="tag">测试版 1.0.1</span></header>
 <section class="panel">
 <label class="label" for="script">① 粘贴你的口播文案</label>
 <textarea id="script">真正厉害的人，往往懂得顺其自然。
@@ -42,6 +42,7 @@ button.primary{background:var(--accent);color:#082318;flex:1}button:disabled{opa
 
 顺应规律，不代表什么都不做，而是知道什么时候该行动，什么时候该停下来。</textarea>
 <div class="buttons"><button id="load">载入文案</button><button id="reset">回到开头</button></div>
+<div class="buttons"><button id="deleteScript">删除文案</button><button id="pasteScript">粘贴文案</button></div>
 </section>
 <section class="panel">
 <div class="status"><span id="dot" class="dot"></span><span id="status">尚未开始识别</span></div>
@@ -93,6 +94,8 @@ function cursorAtPoint(x,y){const rawOffset=rawOffsetAtPoint(x,y);if(rawOffset!=
 function setManualMode(on){if(on){manualAnchor=null;autoFollow=false;$('scrollHint').textContent='手动定位已开启：上下滑动提词区；也可以点一下某行，选定恢复跟随的位置。点击“恢复自动跟随”后，将从选定位置继续。'}else{if(!autoFollow){const box=$('tele');const chosen=manualAnchor!==null?manualAnchor:cursorAtPoint(box.getBoundingClientRect().left+24,box.getBoundingClientRect().top+box.clientHeight/2);cursor=Math.max(0,Math.min(normScript.length,chosen));}autoFollow=true;$('scrollHint').textContent='自动跟随已开启：将从你手动定位选择的位置继续跟随。';render()}$('tele').classList.toggle('manual',on);$('manual').textContent=on?'手动定位：开启':'手动定位：关闭'}
 $('tele').addEventListener('click',e=>{if(!autoFollow){manualAnchor=cursorAtPoint(e.clientX,e.clientY);$('scrollHint').textContent='已选定恢复位置。点击“恢复自动跟随”，将从这里继续。'}});
 $('load').onclick=loadScript;
+$('deleteScript').onclick=()=>{stop();$('script').value='';scriptText='';normScript='';cursor=0;readDirection=1;manualAnchor=null;$('tele').textContent='文案已清空，请粘贴或输入新文案。';$('heard').textContent='原来的文案已删除。';$('tele').scrollTop=0};
+$('pasteScript').onclick=async()=>{try{if(!navigator.clipboard||!navigator.clipboard.readText)throw new Error('当前浏览器不支持读取剪贴板');const pasted=await navigator.clipboard.readText();if(!pasted){$('heard').textContent='剪贴板为空，请先复制新的文案。';return}$('script').value=pasted;$('heard').textContent='新文案已粘贴到输入框，请点击“载入文案”开始使用。'}catch(e){alert('无法直接读取剪贴板。请先点输入框，长按并选择“粘贴”。');$('script').focus()}};
 $('reset').onclick=()=>{cursor=0;readDirection=1;render();if(autoFollow)$('tele').scrollTop=0;$('heard').textContent='已回到文案开头。'};
 $('start').onclick=start;$('stop').onclick=stop;
 $('manual').onclick=()=>setManualMode(autoFollow);
