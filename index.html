@@ -31,7 +31,7 @@ button.primary{background:var(--accent);color:#082318;flex:1}button:disabled{opa
 </head>
 <body>
 <main class="app">
-<header><h1>声随提词</h1><span class="tag">测试版 0.9</span></header>
+<header><h1>声随提词</h1><span class="tag">测试版 1.0</span></header>
 <section class="panel">
 <label class="label" for="script">① 粘贴你的口播文案</label>
 <textarea id="script">真正厉害的人，往往懂得顺其自然。
@@ -64,15 +64,16 @@ button.primary{background:var(--accent);color:#082318;flex:1}button:disabled{opa
 </main>
 <script>
 const $=id=>document.getElementById(id);
-let recognition=null,active=false,scriptText='',normScript='',cursor=0,readDirection=1,restartTimer=null,autoFollow=true,manualAnchor=null;
+let recognition=null,active=false,scriptText='',normScript='',cursor=0,targetCursor=null,readDirection=1,restartTimer=null,followTimer=null,autoFollow=true,manualAnchor=null;
 function norm(s){return (s||'').replace(/[\s，。！？、；：,.!?;:“”"'‘’（）()【】\[\]—…·]/g,'').toLowerCase()}
 function escapeHtml(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function loadScript(){stop();scriptText=$('script').value.trim();normScript=norm(scriptText);cursor=0;readDirection=1;$('tele').innerHTML=escapeHtml(scriptText);$('heard').textContent='文案已载入，点击开始朗读。';if(autoFollow)$('tele').scrollTop=0}
-function locate(transcript){const t=norm(transcript);if(!t||!normScript)return;const minLen=Number($('sensitivity').value);let found=-1,matched=0,bestDistance=Infinity;
-// 从识别结果末尾寻找较长的连续匹配，并在全文中寻找位置；不再限制只能向后移动。
-// 如果文案中有重复句子，优先选择距离上一次位置最近的匹配，减少跳转。
-for(let n=Math.min(14,t.length);n>=Math.max(3,minLen);n--){const needle=t.slice(-n);let p=normScript.indexOf(needle);let candidate=-1,distance=Infinity;while(p!==-1){const d=Math.abs((p+n)-cursor);if(d<distance){distance=d;candidate=p}p=normScript.indexOf(needle,p+1)}if(candidate>=0){found=candidate;matched=n;bestDistance=distance;break}}
-if(found>=0){readDirection=(found+matched<cursor)?-1:1;cursor=Math.max(0,Math.min(normScript.length,readDirection<0?found:found+matched));render()}}
+function loadScript(){stop();clearTimeout(followTimer);followTimer=null;targetCursor=null;scriptText=$('script').value.trim();normScript=norm(scriptText);cursor=0;readDirection=1;$('tele').innerHTML=escapeHtml(scriptText);$('heard').textContent='文案已载入，点击开始朗读。';if(autoFollow)$('tele').scrollTop=0}
+function locate(transcript){const t=norm(transcript);if(!t||!normScript)return;const minLen=Number($('sensitivity').value);let found=-1,matched=0;
+// 在整篇文案中寻找识别结果末尾的连续匹配，重复内容优先选择离当前读到位置最近的一处。
+for(let n=Math.min(14,t.length);n>=Math.max(3,minLen);n--){const needle=t.slice(-n);let p=normScript.indexOf(needle);let candidate=-1,distance=Infinity;while(p!==-1){const d=Math.abs((p+n)-cursor);if(d<distance){distance=d;candidate=p}p=normScript.indexOf(needle,p+1)}if(candidate>=0){found=candidate;matched=n;break}}
+if(found>=0){const nextDirection=(found+matched<cursor)?-1:1;readDirection=nextDirection;targetCursor=Math.max(0,Math.min(normScript.length,nextDirection<0?found:found+matched));animateCursor()}}
+// 识别结果到达时只更新目标位置；实际光标按字符逐步移动，避免一口气跳过整段文字。
+function animateCursor(){if(followTimer!==null)return;const tick=()=>{followTimer=null;if(targetCursor===null)return;const delta=targetCursor-cursor;if(!delta)return;readDirection=delta<0?-1:1;cursor+=readDirection;render();const distance=Math.abs(targetCursor-cursor);followTimer=setTimeout(tick,distance>18?42:72)};followTimer=setTimeout(tick,72)}
 function render(){if(!scriptText)return;const box=$('tele');const oldScrollTop=box.scrollTop;const raw=scriptText;const rawToNorm=[];let ni=0;for(let i=0;i<raw.length;i++){if(norm(raw[i]).length)rawToNorm[ni++]=i}
 const at=rawToNorm[Math.min(cursor,Math.max(0,rawToNorm.length-1))]??raw.length;const spanLen=Math.max(24,Math.round(raw.length*.08));let html='';
 if(readDirection>=0){const end=Math.min(raw.length,at+spanLen);html='<span class="done">'+escapeHtml(raw.slice(0,at))+'</span><span class="current">'+escapeHtml(raw.slice(at,end))+'</span><span class="upcoming">'+escapeHtml(raw.slice(end))+'</span>'}
@@ -87,13 +88,13 @@ r.onresult=e=>{if(recognition!==r||!active)return;let all='';for(let i=0;i<e.res
 r.onerror=e=>{if(recognition!==r)return;clearTimeout(restartTimer);restartTimer=null;setStatus('识别错误：'+e.error,false);$('compat').textContent='如果是 not-allowed，请检查 Safari 麦克风/语音识别权限；如果是 network，请检查网络。'};
 r.onend=()=>{if(recognition!==r)return;if(active){setStatus('识别暂时结束，正在尝试恢复…',true);clearTimeout(restartTimer);restartTimer=setTimeout(()=>{restartTimer=null;if(active&&recognition===r){try{r.start()}catch(e){if(recognition===r){recognition=null;setStatus('无法自动恢复，请重新点击开始',false)}}}},650)}else{recognition=null;setStatus('已停止识别',false)}};
 r.start()}catch(e){recognition=null;setStatus('启动失败：'+e.message,false)}}
-function stop(){active=false;clearTimeout(restartTimer);restartTimer=null;const r=recognition;recognition=null;if(r){r.onstart=null;r.onresult=null;r.onerror=null;r.onend=null;try{r.stop()}catch(e){}}setStatus('已停止识别',false)}
+function stop(){active=false;clearTimeout(restartTimer);restartTimer=null;clearTimeout(followTimer);followTimer=null;targetCursor=null;const r=recognition;recognition=null;if(r){r.onstart=null;r.onresult=null;r.onerror=null;r.onend=null;try{r.stop()}catch(e){}}setStatus('已停止识别',false)}
 function rawOffsetAtPoint(x,y){const box=$('tele');let range=null;try{if(document.caretRangeFromPoint)range=document.caretRangeFromPoint(x,y);else if(document.caretPositionFromPoint){const pos=document.caretPositionFromPoint(x,y);if(pos){range=document.createRange();range.setStart(pos.offsetNode,pos.offset);range.collapse(true)}}}catch(e){}if(!range||!box.contains(range.startContainer))return null;const target=range.startContainer;let offset=range.startOffset,total=0;const walker=document.createTreeWalker(box,NodeFilter.SHOW_TEXT);let node;while((node=walker.nextNode())){if(node===target)return total+Math.min(offset,node.textContent.length);total+=node.textContent.length}return null}
 function cursorAtPoint(x,y){const rawOffset=rawOffsetAtPoint(x,y);if(rawOffset!==null)return norm(scriptText.slice(0,rawOffset)).length;const box=$('tele');const max=box.scrollHeight-box.clientHeight;if(max<=0)return 0;return Math.round((box.scrollTop/max)*normScript.length)}
 function setManualMode(on){if(on){manualAnchor=null;autoFollow=false;$('scrollHint').textContent='手动定位已开启：上下滑动提词区；也可以点一下某行，选定恢复跟随的位置。点击“恢复自动跟随”后，将从选定位置继续。'}else{if(!autoFollow){const box=$('tele');const chosen=manualAnchor!==null?manualAnchor:cursorAtPoint(box.getBoundingClientRect().left+24,box.getBoundingClientRect().top+box.clientHeight/2);cursor=Math.max(0,Math.min(normScript.length,chosen));}autoFollow=true;$('scrollHint').textContent='自动跟随已开启：将从你手动定位选择的位置继续跟随。';render()}$('tele').classList.toggle('manual',on);$('manual').textContent=on?'手动定位：开启':'手动定位：关闭'}
 $('tele').addEventListener('click',e=>{if(!autoFollow){manualAnchor=cursorAtPoint(e.clientX,e.clientY);$('scrollHint').textContent='已选定恢复位置。点击“恢复自动跟随”，将从这里继续。'}});
 $('load').onclick=loadScript;
-$('reset').onclick=()=>{cursor=0;readDirection=1;render();if(autoFollow)$('tele').scrollTop=0;$('heard').textContent='已回到文案开头。'};
+$('reset').onclick=()=>{clearTimeout(followTimer);followTimer=null;targetCursor=0;cursor=0;readDirection=1;render();if(autoFollow)$('tele').scrollTop=0;$('heard').textContent='已回到文案开头。'};
 $('start').onclick=start;$('stop').onclick=stop;
 $('manual').onclick=()=>setManualMode(autoFollow);
 $('resume').onclick=()=>setManualMode(false);
