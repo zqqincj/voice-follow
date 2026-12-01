@@ -31,7 +31,7 @@ button.primary{background:var(--accent);color:#082318;flex:1}button:disabled{opa
 </head>
 <body>
 <main class="app">
-<header><h1>声随提词</h1><span class="tag">测试版 1.0.2</span></header>
+<header><h1>声随提词</h1><span class="tag">测试版 1.0.3</span></header>
 <section class="panel">
 <label class="label" for="script">① 粘贴你的口播文案</label>
 <textarea id="script">真正厉害的人，往往懂得顺其自然。
@@ -67,19 +67,33 @@ button.primary{background:var(--accent);color:#082318;flex:1}button:disabled{opa
 const $=id=>document.getElementById(id);
 let recognition=null,active=false,scriptText='',normScript='',cursor=0,readDirection=1,restartTimer=null,autoFollow=true,manualAnchor=null;
 // 远距离定位保护：异常跳点需要连续得到相近结果才会接受。
-let pendingJump=null,pendingJumpCount=0;
+let pendingJump=null,pendingJumpCount=0,pendingJumpDirection=0;
 function norm(s){return (s||'').replace(/[\s，。！？、；：,.!?;:“”"'‘’（）()【】\[\]—…·]/g,'').toLowerCase()}
 function escapeHtml(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function loadScript(){stop();scriptText=$('script').value.trim();normScript=norm(scriptText);cursor=0;readDirection=1;pendingJump=null;pendingJumpCount=0;$('tele').innerHTML=escapeHtml(scriptText);$('heard').textContent='文案已载入，点击开始朗读。';if(autoFollow)$('tele').scrollTop=0}
+function loadScript(){stop();scriptText=$('script').value.trim();normScript=norm(scriptText);cursor=0;readDirection=1;pendingJump=null;pendingJumpCount=0;pendingJumpDirection=0;$('tele').innerHTML=escapeHtml(scriptText);$('heard').textContent='文案已载入，点击开始朗读。';if(autoFollow)$('tele').scrollTop=0}
 function locate(transcript){const t=norm(transcript);if(!t||!normScript)return;const minLen=Number($('sensitivity').value);let found=-1,matched=0,bestDistance=Infinity;
 // 从识别结果末尾寻找匹配，并优先选择距离当前光标最近的位置。
 for(let n=Math.min(14,t.length);n>=Math.max(3,minLen);n--){const needle=t.slice(-n);let p=normScript.indexOf(needle);let candidate=-1,distance=Infinity;while(p!==-1){const d=Math.abs((p+n)-cursor);if(d<distance){distance=d;candidate=p}p=normScript.indexOf(needle,p+1)}if(candidate>=0){found=candidate;matched=n;bestDistance=distance;break}}
 if(found<0)return;
 const nextCursor=Math.max(0,Math.min(normScript.length,(found+matched<cursor)?found:found+matched));
-// 小幅移动立即跟随；大幅跳转必须连续三次定位到同一片段附近。
+// 小幅移动立即跟随；大幅跳转按方向分别确认。
 const jumpLimit=Math.max(36,Math.min(72,Math.round(normScript.length*.045)));
-if(Math.abs(nextCursor-cursor)>jumpLimit){if(pendingJump!==null&&Math.abs(nextCursor-pendingJump)<=8){pendingJumpCount++}else{pendingJump=nextCursor;pendingJumpCount=1}if(pendingJumpCount<3)return;}else{pendingJump=null;pendingJumpCount=0;}
-pendingJump=null;pendingJumpCount=0;readDirection=(nextCursor<cursor)?-1:1;cursor=nextCursor;render()}
+const direction=(nextCursor<cursor)?-1:1;
+if(Math.abs(nextCursor-cursor)>jumpLimit){
+  if(direction<0){
+    // 往回重读时，允许识别位置随着朗读持续向前文移动，不要求命中同一个字符位置。
+    const continuesBackward=pendingJump!==null&&pendingJumpDirection===-1&&nextCursor<=pendingJump+30&&nextCursor>=pendingJump-60;
+    if(continuesBackward)pendingJumpCount++;else{pendingJump=nextCursor;pendingJumpCount=1;pendingJumpDirection=-1;}
+    // 两次连续的反向定位即可确认，避免必须读很长一段才回退。
+    if(pendingJumpCount<2)return;
+  }else{
+    // 向前的大幅跳转仍要求多次命中相近位置，防止识别错误造成突然跳页。
+    const repeats=pendingJump!==null&&pendingJumpDirection===1&&Math.abs(nextCursor-pendingJump)<=8;
+    if(repeats)pendingJumpCount++;else{pendingJump=nextCursor;pendingJumpCount=1;pendingJumpDirection=1;}
+    if(pendingJumpCount<3)return;
+  }
+}else{pendingJump=null;pendingJumpCount=0;pendingJumpDirection=0;}
+pendingJump=null;pendingJumpCount=0;pendingJumpDirection=0;readDirection=direction;cursor=nextCursor;render()}
 function render(){if(!scriptText)return;const box=$('tele');const oldScrollTop=box.scrollTop;const raw=scriptText;const rawToNorm=[];let ni=0;for(let i=0;i<raw.length;i++){if(norm(raw[i]).length)rawToNorm[ni++]=i}
 const at=rawToNorm[Math.min(cursor,Math.max(0,rawToNorm.length-1))]??raw.length;const spanLen=Math.max(24,Math.round(raw.length*.08));let html='';
 if(readDirection>=0){const end=Math.min(raw.length,at+spanLen);html='<span class="done">'+escapeHtml(raw.slice(0,at))+'</span><span class="current">'+escapeHtml(raw.slice(at,end))+'</span><span class="upcoming">'+escapeHtml(raw.slice(end))+'</span>'}
@@ -97,12 +111,12 @@ r.start()}catch(e){recognition=null;setStatus('启动失败：'+e.message,false)
 function stop(){active=false;clearTimeout(restartTimer);restartTimer=null;const r=recognition;recognition=null;if(r){r.onstart=null;r.onresult=null;r.onerror=null;r.onend=null;try{r.stop()}catch(e){}}setStatus('已停止识别',false)}
 function rawOffsetAtPoint(x,y){const box=$('tele');let range=null;try{if(document.caretRangeFromPoint)range=document.caretRangeFromPoint(x,y);else if(document.caretPositionFromPoint){const pos=document.caretPositionFromPoint(x,y);if(pos){range=document.createRange();range.setStart(pos.offsetNode,pos.offset);range.collapse(true)}}}catch(e){}if(!range||!box.contains(range.startContainer))return null;const target=range.startContainer;let offset=range.startOffset,total=0;const walker=document.createTreeWalker(box,NodeFilter.SHOW_TEXT);let node;while((node=walker.nextNode())){if(node===target)return total+Math.min(offset,node.textContent.length);total+=node.textContent.length}return null}
 function cursorAtPoint(x,y){const rawOffset=rawOffsetAtPoint(x,y);if(rawOffset!==null)return norm(scriptText.slice(0,rawOffset)).length;const box=$('tele');const max=box.scrollHeight-box.clientHeight;if(max<=0)return 0;return Math.round((box.scrollTop/max)*normScript.length)}
-function setManualMode(on){if(on){manualAnchor=null;autoFollow=false;$('scrollHint').textContent='手动定位已开启：上下滑动提词区；也可以点一下某行，选定恢复跟随的位置。点击“恢复自动跟随”后，将从选定位置继续。'}else{if(!autoFollow){const box=$('tele');const chosen=manualAnchor!==null?manualAnchor:cursorAtPoint(box.getBoundingClientRect().left+24,box.getBoundingClientRect().top+box.clientHeight/2);cursor=Math.max(0,Math.min(normScript.length,chosen));pendingJump=null;pendingJumpCount=0;}autoFollow=true;$('scrollHint').textContent='自动跟随已开启：将从你手动定位选择的位置继续跟随。';render()}$('tele').classList.toggle('manual',on);$('manual').textContent=on?'手动定位：开启':'手动定位：关闭'}
+function setManualMode(on){if(on){manualAnchor=null;autoFollow=false;$('scrollHint').textContent='手动定位已开启：上下滑动提词区；也可以点一下某行，选定恢复跟随的位置。点击“恢复自动跟随”后，将从选定位置继续。'}else{if(!autoFollow){const box=$('tele');const chosen=manualAnchor!==null?manualAnchor:cursorAtPoint(box.getBoundingClientRect().left+24,box.getBoundingClientRect().top+box.clientHeight/2);cursor=Math.max(0,Math.min(normScript.length,chosen));pendingJump=null;pendingJumpCount=0;pendingJumpDirection=0;}autoFollow=true;$('scrollHint').textContent='自动跟随已开启：将从你手动定位选择的位置继续跟随。';render()}$('tele').classList.toggle('manual',on);$('manual').textContent=on?'手动定位：开启':'手动定位：关闭'}
 $('tele').addEventListener('click',e=>{if(!autoFollow){manualAnchor=cursorAtPoint(e.clientX,e.clientY);$('scrollHint').textContent='已选定恢复位置。点击“恢复自动跟随”，将从这里继续。'}});
 $('load').onclick=loadScript;
 $('deleteScript').onclick=()=>{stop();$('script').value='';scriptText='';normScript='';cursor=0;readDirection=1;manualAnchor=null;$('tele').textContent='文案已清空，请粘贴或输入新文案。';$('heard').textContent='原来的文案已删除。';$('tele').scrollTop=0};
 $('pasteScript').onclick=async()=>{try{if(!navigator.clipboard||!navigator.clipboard.readText)throw new Error('当前浏览器不支持读取剪贴板');const pasted=await navigator.clipboard.readText();if(!pasted){$('heard').textContent='剪贴板为空，请先复制新的文案。';return}$('script').value=pasted;$('heard').textContent='新文案已粘贴到输入框，请点击“载入文案”开始使用。'}catch(e){alert('无法直接读取剪贴板。请先点输入框，长按并选择“粘贴”。');$('script').focus()}};
-$('reset').onclick=()=>{cursor=0;readDirection=1;pendingJump=null;pendingJumpCount=0;render();if(autoFollow)$('tele').scrollTop=0;$('heard').textContent='已回到文案开头。'};
+$('reset').onclick=()=>{cursor=0;readDirection=1;pendingJump=null;pendingJumpCount=0;pendingJumpDirection=0;render();if(autoFollow)$('tele').scrollTop=0;$('heard').textContent='已回到文案开头。'};
 $('start').onclick=start;$('stop').onclick=stop;
 $('manual').onclick=()=>setManualMode(autoFollow);
 $('resume').onclick=()=>setManualMode(false);
